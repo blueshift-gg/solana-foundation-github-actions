@@ -111,39 +111,36 @@ runs:
         REPO_URL: ${{ inputs.repo-url }}
         REMOTE_URL: ${{ inputs.remote-url }}
       run: |
-        ARGS=""
+        set -euo pipefail
 
-        if [ "$SKIP_BUILD" = "true" ]; then
-          ARGS="$ARGS --skip-build"
+        ARGS=()
+        if [[ "$SKIP_BUILD" == "true" ]]; then
+          ARGS+=(--skip-build)
         fi
-
-        if [ "$SKIP_PROMPT" = "true" ]; then
-          ARGS="$ARGS --skip-prompt"
+        if [[ "$SKIP_PROMPT" == "true" ]]; then
+          ARGS+=(--skip-prompt)
         fi
-
-        if [ -n "$MOUNT_PATH" ]; then
-          ARGS="$ARGS --mount-path $MOUNT_PATH"
+        if [[ -n "$MOUNT_PATH" ]]; then
+          ARGS+=(--mount-path "$MOUNT_PATH")
         fi
-
-        if [ -n "$COMMIT_HASH" ]; then
-          ARGS="$ARGS --commit-hash $COMMIT_HASH"
+        if [[ -n "$COMMIT_HASH" ]]; then
+          ARGS+=(--commit-hash "$COMMIT_HASH")
         fi
-
-        if [ -n "$BASE_IMAGE" ]; then
-          ARGS="$ARGS --base-image $BASE_IMAGE"
+        if [[ -n "$BASE_IMAGE" ]]; then
+          ARGS+=(--base-image "$BASE_IMAGE")
         fi
 
         BUILD_ARGS=()
-        if [ -n "$ARCH" ]; then
+        if [[ -n "$ARCH" ]]; then
           BUILD_ARGS+=(--arch "$ARCH")
         fi
-        if [ -n "$CARGO_BUILD_SBF_ARGS" ]; then
+        if [[ -n "$CARGO_BUILD_SBF_ARGS" ]]; then
           BUILD_ARGS+=("--cargo-build-sbf-args=$CARGO_BUILD_SBF_ARGS")
         fi
 
-        CARGO_ARGS=""
-        if [ -n "$FEATURES_INPUT" ]; then
-          CARGO_ARGS="-- --features $FEATURES_INPUT"
+        CARGO_ARGS=()
+        if [[ -n "$FEATURES_INPUT" ]]; then
+          CARGO_ARGS=(-- --features "$FEATURES_INPUT")
         fi
 
         # With --skip-build this only uploads the PDA, the remote worker does the actual build
@@ -152,16 +149,16 @@ runs:
           --url "$RPC_URL" \
           --library-name "$PROGRAM" \
           -k ./deploy-keypair.json \
-          $ARGS \
+          "${ARGS[@]}" \
           "${BUILD_ARGS[@]}" \
           "$REPO_URL" \
-          $CARGO_ARGS
+          "${CARGO_ARGS[@]}"
 
         # Queue the remote build. Replaces the deprecated --remote flag. solana-verify picks the
         # server from the cluster's genesis hash unless remote-url is set.
-        if [ "$NETWORK" != "mainnet" ] && [ "$NETWORK" != "devnet" ] && [ -z "$REMOTE_URL" ]; then
+        if [[ "$NETWORK" != "mainnet" && "$NETWORK" != "devnet" && -z "$REMOTE_URL" ]]; then
           echo "Network is '$NETWORK'; skipping remote submit-job. Set remote-url to submit to a verification server for it."
-        elif [ "$NETWORK" != "mainnet" ] && ! grep -q -- '--remote-url' <<< "$(solana-verify remote --help)"; then
+        elif [[ "$NETWORK" != "mainnet" ]] && ! grep -q -- '--remote-url' <<<"$(solana-verify remote --help 2>/dev/null || true)"; then
           echo "This solana-verify submits remote jobs only on mainnet; skipping remote submit-job on '$NETWORK'."
         else
           UPLOADER=$(solana-keygen pubkey ./deploy-keypair.json)
@@ -178,6 +175,7 @@ runs:
       if: inputs.use-squads == 'true'
       shell: bash
       env:
+        MOUNT_PATH: ${{ inputs.mount-path }}
         BASE_IMAGE: ${{ inputs.base-image }}
         FEATURES_INPUT: ${{ inputs.features }}
         ARCH: ${{ inputs.arch }}
@@ -190,24 +188,32 @@ runs:
         PROGRAM: ${{ inputs.program }}
         EXPORT_ENCODING: ${{ inputs.export-encoding }}
       run: |
+        set -euo pipefail
+
         echo "=== Exporting PDA Transaction ==="
 
-        BASE_IMAGE_ARG=""
-        if [ -n "$BASE_IMAGE" ]; then
-          BASE_IMAGE_ARG="--base-image $BASE_IMAGE"
+        ARGS=()
+        if [[ -n "$MOUNT_PATH" ]]; then
+          ARGS+=(--mount-path "$MOUNT_PATH")
+        fi
+        if [[ -n "$COMMIT_HASH" ]]; then
+          ARGS+=(--commit-hash "$COMMIT_HASH")
+        fi
+        if [[ -n "$BASE_IMAGE" ]]; then
+          ARGS+=(--base-image "$BASE_IMAGE")
         fi
 
         BUILD_ARGS=()
-        if [ -n "$ARCH" ]; then
+        if [[ -n "$ARCH" ]]; then
           BUILD_ARGS+=(--arch "$ARCH")
         fi
-        if [ -n "$CARGO_BUILD_SBF_ARGS" ]; then
+        if [[ -n "$CARGO_BUILD_SBF_ARGS" ]]; then
           BUILD_ARGS+=("--cargo-build-sbf-args=$CARGO_BUILD_SBF_ARGS")
         fi
 
-        CARGO_ARGS=""
-        if [ -n "$FEATURES_INPUT" ]; then
-          CARGO_ARGS="-- --features $FEATURES_INPUT"
+        CARGO_ARGS=()
+        if [[ -n "$FEATURES_INPUT" ]]; then
+          CARGO_ARGS=(-- --features "$FEATURES_INPUT")
         fi
 
         # Get the last line which should be the encoded transaction
@@ -215,27 +221,26 @@ runs:
           "$REPO_URL" \
           --program-id "$PROGRAM_ID" \
           --uploader "$VAULT_ADDRESS" \
-          --commit-hash "$COMMIT_HASH" \
           --url "$RPC_URL" \
           --library-name "$PROGRAM" \
-          $BASE_IMAGE_ARG \
+          "${ARGS[@]}" \
           "${BUILD_ARGS[@]}" \
           --encoding "$EXPORT_ENCODING" \
-          $CARGO_ARGS | tail -n 1)
+          "${CARGO_ARGS[@]}" | tail -n 1)
 
-        if [ "$EXPORT_ENCODING" = "base58" ]; then
+        if [[ "$EXPORT_ENCODING" == "base58" ]]; then
           PATTERN='^[1-9A-HJ-NP-Za-km-z]+$'
         else
           PATTERN='^[A-Za-z0-9+/=]+$'
         fi
 
         if [[ ! "$TX" =~ $PATTERN ]]; then
-          echo "Error: Invalid $EXPORT_ENCODING transaction"
-          echo "Got: $TX"
+          echo "Error: Invalid $EXPORT_ENCODING transaction" >&2
+          echo "Got: $TX" >&2
           exit 1
         fi
 
-        echo "tx=$TX" >> $GITHUB_OUTPUT
+        echo "tx=$TX" >> "$GITHUB_OUTPUT"
 
     - name: Cleanup keypair
       shell: bash
